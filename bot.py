@@ -181,8 +181,8 @@ def handle_who(ack, respond):
     )
 
 
-@app.command("/msg")
-def handle_msg(ack, command, client):
+@app.command("/whisper")
+def handle_whisper(ack, command, client):
     ack()
     text = command.get("text", "").strip()
     parts = text.split(maxsplit=1)
@@ -191,7 +191,7 @@ def handle_msg(ack, command, client):
         client.chat_postEphemeral(
             channel=command["channel_id"],
             user=command["user_id"],
-            text="Usage: `/msg @user Your message`",
+            text="Usage: `/whisper @user Your message`",
         )
         return
 
