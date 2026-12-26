@@ -12,8 +12,9 @@ app = App(token=os.environ["SLACK_BOT_TOKEN"])
 ADMIN_NAME = os.environ.get("ADMIN_NAME", "Vasil")
 ADMIN_AVATAR_URL = os.environ.get("ADMIN_AVATAR_URL", "")
 
-# Пази ID (ts) на последното съобщение от бота за всеки канал
-last_bot_messages = {}
+auth_info = app.client.auth_test()
+BOT_USER_ID = auth_info.get("user_id")
+BOT_ID = auth_info.get("bot_id")
 
 
 def _extract_user_id(raw_target: str, client) -> str | None:
@@ -104,19 +105,17 @@ def handle_announce(ack, command, client):
         )
         return
 
-    # Ако не си написал ръчно <!channel> или @channel, го добавя автоматично отпред
     if "<!channel>" not in text and "@channel" not in text:
         formatted_text = f"<!channel> {text}"
     else:
         formatted_text = text.replace("@channel", "<!channel>")
 
-    msg = client.chat_postMessage(
+    client.chat_postMessage(
         channel=channel_id,
         text=formatted_text,
         username=ADMIN_NAME,
         icon_url=ADMIN_AVATAR_URL if ADMIN_AVATAR_URL else None,
     )
-    last_bot_messages[channel_id] = msg["ts"]
 
 
 @app.command("/vps")
@@ -124,7 +123,7 @@ def handle_vps(ack, command, client):
     ack()
     channel_id = command["channel_id"]
     target = command.get("text", "").strip() or "hackvps-eu-1"
-    msg = client.chat_postMessage(
+    client.chat_postMessage(
         channel=channel_id,
         text=(
             f"`{target}` · *online*\n"
@@ -135,7 +134,6 @@ def handle_vps(ack, command, client):
         username=ADMIN_NAME,
         icon_url=ADMIN_AVATAR_URL if ADMIN_AVATAR_URL else None,
     )
-    last_bot_messages[channel_id] = msg["ts"]
 
 
 @app.command("/say")
@@ -151,13 +149,12 @@ def handle_say(ack, command, client):
         )
         return
 
-    msg = client.chat_postMessage(
+    client.chat_postMessage(
         channel=channel_id,
         text=text,
         username=ADMIN_NAME,
         icon_url=ADMIN_AVATAR_URL if ADMIN_AVATAR_URL else None,
     )
-    last_bot_messages[channel_id] = msg["ts"]
 
 
 @app.command("/drop")
@@ -165,7 +162,7 @@ def handle_drop(ack, command, client):
     ack()
     channel_id = command["channel_id"]
     payload = command.get("text", "").strip() or "NEXT SLOT OPEN"
-    msg = client.chat_postMessage(
+    client.chat_postMessage(
         channel=channel_id,
         blocks=[
             {
@@ -185,7 +182,6 @@ def handle_drop(ack, command, client):
         username=ADMIN_NAME,
         icon_url=ADMIN_AVATAR_URL if ADMIN_AVATAR_URL else None,
     )
-    last_bot_messages[channel_id] = msg["ts"]
 
 
 @app.command("/who")
@@ -247,22 +243,34 @@ def handle_whisper(ack, command, client):
 def handle_undo(ack, command, client):
     ack()
     channel_id = command["channel_id"]
-    ts = last_bot_messages.pop(channel_id, None)
-
-    if not ts:
-        client.chat_postEphemeral(
-            channel=channel_id,
-            user=command["user_id"],
-            text="No recent bot message to delete in this channel.",
-        )
-        return
+    raw_arg = command.get("text", "").strip()
+    skip = int(raw_arg) - 1 if raw_arg.isdigit() and int(raw_arg) >= 1 else 0
 
     try:
-        client.chat_delete(channel=channel_id, ts=ts)
+        history = client.conversations_history(channel=channel_id, limit=100)
+        messages = history.get("messages", [])
+
+        bot_msgs = [
+            msg
+            for msg in messages
+            if (BOT_ID and msg.get("bot_id") == BOT_ID)
+            or (BOT_USER_ID and msg.get("user") == BOT_USER_ID)
+        ]
+
+        if skip >= len(bot_msgs):
+            client.chat_postEphemeral(
+                channel=channel_id,
+                user=command["user_id"],
+                text="No matching bot message found in the recent channel history.",
+            )
+            return
+
+        target = bot_msgs[skip]
+        client.chat_delete(channel=channel_id, ts=target["ts"])
         client.chat_postEphemeral(
             channel=channel_id,
             user=command["user_id"],
-            text="Last bot message deleted.",
+            text="Deleted bot message from channel history.",
         )
     except Exception as err:
         client.chat_postEphemeral(
@@ -294,13 +302,12 @@ def portal_announce():
     else:
         formatted_message = message.replace("@channel", "<!channel>")
 
-    msg = app.client.chat_postMessage(
+    app.client.chat_postMessage(
         channel=channel_id,
         text=formatted_message,
         username=ADMIN_NAME,
         icon_url=ADMIN_AVATAR_URL if ADMIN_AVATAR_URL else None,
     )
-    last_bot_messages[channel_id] = msg["ts"]
     return jsonify({"status": "sent"}), 200
 
 
