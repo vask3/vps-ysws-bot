@@ -105,17 +105,24 @@ def handle_announce(ack, command, client):
         )
         return
 
-    if "<!channel>" not in text and "@channel" not in text:
-        formatted_text = f"<!channel> {text}"
-    else:
-        formatted_text = text.replace("@channel", "<!channel>")
+    # Махаме евентуално ръчно @channel / <!channel>, за да не прави фалшив пинг
+    clean_text = text.replace("<!channel>", "").replace("@channel", "").strip()
 
-    client.chat_postMessage(
+    msg = client.chat_postMessage(
         channel=channel_id,
-        text=formatted_text,
+        text=clean_text,
         username=ADMIN_NAME,
         icon_url=ADMIN_AVATAR_URL if ADMIN_AVATAR_URL else None,
     )
+
+    try:
+        client.pins_add(channel=channel_id, timestamp=msg["ts"])
+    except Exception as err:
+        client.chat_postEphemeral(
+            channel=channel_id,
+            user=command["user_id"],
+            text=f"Posted, but could not pin: `{err}`",
+        )
 
 
 @app.command("/vps")
@@ -297,17 +304,18 @@ def portal_announce():
     if not channel_id or not message:
         return jsonify({"error": "channel_id and message are required"}), 400
 
-    if "<!channel>" not in message and "@channel" not in message:
-        formatted_message = f"<!channel> {message}"
-    else:
-        formatted_message = message.replace("@channel", "<!channel>")
+    clean_message = message.replace("<!channel>", "").replace("@channel", "").strip()
 
-    app.client.chat_postMessage(
+    msg = app.client.chat_postMessage(
         channel=channel_id,
-        text=formatted_message,
+        text=clean_message,
         username=ADMIN_NAME,
         icon_url=ADMIN_AVATAR_URL if ADMIN_AVATAR_URL else None,
     )
+    try:
+        app.client.pins_add(channel=channel_id, timestamp=msg["ts"])
+    except Exception:
+        pass
     return jsonify({"status": "sent"}), 200
 
 
