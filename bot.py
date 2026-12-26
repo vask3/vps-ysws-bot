@@ -8,7 +8,7 @@ from slack_bolt.adapter.socket_mode import SocketModeHandler
 load_dotenv()
 
 app = App(token=os.environ["SLACK_BOT_TOKEN"])
-ADMIN_NAME = os.environ.get("ADMIN_NAME", "HackVPS Admin")
+ADMIN_NAME = os.environ.get("ADMIN_NAME", "Vasil")
 ADMIN_AVATAR_URL = os.environ.get("ADMIN_AVATAR_URL", "")
 
 
@@ -84,6 +84,11 @@ def handle_announce(ack, command, client):
 web_app = Flask(__name__)
 
 
+@web_app.route("/", methods=["GET"])
+def health():
+    return jsonify({"service": "HackVPS", "status": "ok"}), 200
+
+
 @web_app.route("/portal/announce", methods=["POST"])
 def portal_announce():
     payload = request.json or {}
@@ -103,5 +108,9 @@ def portal_announce():
 
 
 if __name__ == "__main__":
-    threading.Thread(target=lambda: web_app.run(port=5000), daemon=True).start()
+    port = int(os.environ.get("PORT", 5000))
+    threading.Thread(
+        target=lambda: web_app.run(host="0.0.0.0", port=port),
+        daemon=True,
+    ).start()
     SocketModeHandler(app, os.environ["SLACK_APP_TOKEN"]).start()
