@@ -13,37 +13,27 @@ ADMIN_NAME = os.environ.get("ADMIN_NAME", "Vasil")
 ADMIN_AVATAR_URL = os.environ.get("ADMIN_AVATAR_URL", "")
 INTRO_MESSAGE = "I'm HackVPS, an assistant for the HackVPS team."
 
-auth_info = app.client.auth_test()
-BOT_USER_ID = auth_info.get("user_id")
-BOT_ID = auth_info.get("bot_id")
+try:
+    auth_info = app.client.auth_test()
+    BOT_USER_ID = auth_info.get("user_id")
+    BOT_ID = auth_info.get("bot_id")
+except Exception:
+    BOT_USER_ID = None
+    BOT_ID = None
 
 seen_dm_users = set()
 
 
-def _extract_user_id(raw_target: str, client) -> str | None:
-    match = re.match(r"^<@([A-Z0-9]+)(?:\|[^>]+)?>$", raw_target.strip())
+def _extract_user_id(raw_target: str) -> str | None:
+    target = raw_target.strip()
+    match = re.match(r"^<@([UW][A-Z0-9]+)(?:\|[^>]+)?>$", target, re.IGNORECASE)
     if match:
-        return match.group(1)
+        return match.group(1).upper()
 
-    cleaned = raw_target.strip().lstrip("@").lower()
-    if re.fullmatch(r"[uw][a-z0-9]{8,}", cleaned):
-        return cleaned.upper()
+    cleaned = target.lstrip("@").upper()
+    if re.fullmatch(r"[UW][A-Z0-9]{8,}", cleaned):
+        return cleaned
 
-    cursor = None
-    while True:
-        resp = client.users_list(cursor=cursor)
-        for member in resp.get("members", []):
-            profile = member.get("profile", {})
-            names = {
-                member.get("name", "").lower(),
-                profile.get("display_name", "").lower(),
-                profile.get("real_name", "").lower(),
-            }
-            if cleaned in names:
-                return member.get("id")
-        cursor = resp.get("response_metadata", {}).get("next_cursor")
-        if not cursor:
-            break
     return None
 
 
@@ -230,18 +220,18 @@ def handle_whisper(ack, command, client):
         client.chat_postEphemeral(
             channel=command["channel_id"],
             user=command["user_id"],
-            text="Usage: `/whisper @user Your message`",
+            text="Usage: `/whisper @user_or_ID Your message`",
         )
         return
 
-    target_user_id = _extract_user_id(parts[0], client)
+    target_user_id = _extract_user_id(parts[0])
     message = parts[1].strip()
 
     if not target_user_id:
         client.chat_postEphemeral(
             channel=command["channel_id"],
             user=command["user_id"],
-            text=f"Could not find user `{parts[0]}`.",
+            text=f"Please use a Member ID (like `U0BUYUKP4TG`) or mention from Slack, not `{parts[0]}`.",
         )
         return
 
