@@ -11,10 +11,13 @@ load_dotenv()
 app = App(token=os.environ["SLACK_BOT_TOKEN"])
 ADMIN_NAME = os.environ.get("ADMIN_NAME", "Vasil")
 ADMIN_AVATAR_URL = os.environ.get("ADMIN_AVATAR_URL", "")
+INTRO_MESSAGE = "I'm HackVPS, an assistant for the HackVPS team."
 
 auth_info = app.client.auth_test()
 BOT_USER_ID = auth_info.get("user_id")
 BOT_ID = auth_info.get("bot_id")
+
+seen_dm_users = set()
 
 
 def _extract_user_id(raw_target: str, client) -> str | None:
@@ -42,6 +45,24 @@ def _extract_user_id(raw_target: str, client) -> str | None:
         if not cursor:
             break
     return None
+
+
+def _is_first_dm(client, dm_channel: str, target_user_id: str) -> bool:
+    if target_user_id in seen_dm_users:
+        return False
+
+    try:
+        history = client.conversations_history(channel=dm_channel, limit=20)
+        for msg in history.get("messages", []):
+            if (BOT_ID and msg.get("bot_id") == BOT_ID) or (
+                BOT_USER_ID and msg.get("user") == BOT_USER_ID
+            ):
+                seen_dm_users.add(target_user_id)
+                return False
+    except Exception:
+        pass
+
+    return True
 
 
 @app.event("member_joined_channel")
@@ -105,7 +126,6 @@ def handle_announce(ack, command, client):
         )
         return
 
-    # Махаме евентуално ръчно @channel / <!channel>, за да не прави фалшив пинг
     clean_text = text.replace("<!channel>", "").replace("@channel", "").strip()
 
     msg = client.chat_postMessage(
@@ -227,16 +247,29 @@ def handle_whisper(ack, command, client):
 
     try:
         dm_channel = client.conversations_open(users=target_user_id)["channel"]["id"]
+        first_dm = _is_first_dm(client, dm_channel, target_user_id)
+
+        if first_dm:
+            client.chat_postMessage(
+                channel=dm_channel,
+                text=INTRO_MESSAGE,
+            )
+
         client.chat_postMessage(
             channel=dm_channel,
             text=message,
             username=ADMIN_NAME,
             icon_url=ADMIN_AVATAR_URL if ADMIN_AVATAR_URL else None,
         )
+        seen_dm_users.add(target_user_id)
+
         client.chat_postEphemeral(
             channel=command["channel_id"],
             user=command["user_id"],
-            text=f"DM sent to <@{target_user_id}>.",
+            text=(
+                f"DM sent to <@{target_user_id}>"
+                + (" (with intro)." if first_dm else ".")
+            ),
         )
     except Exception as err:
         client.chat_postEphemeral(
