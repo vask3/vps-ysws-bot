@@ -1,6 +1,9 @@
+import json
 import os
 import re
 import threading
+import time
+from datetime import datetime, timedelta, timezone
 from dotenv import load_dotenv
 from flask import Flask, jsonify, request
 from slack_bolt import App
@@ -12,6 +15,16 @@ app = App(token=os.environ["SLACK_BOT_TOKEN"])
 ADMIN_NAME = os.environ.get("ADMIN_NAME", "Vasil")
 ADMIN_AVATAR_URL = os.environ.get("ADMIN_AVATAR_URL", "")
 INTRO_MESSAGE = "I'm HackVPS, an assistant for the HackVPS team."
+
+# New Year DM settings
+NY_CHANNEL_ID = os.environ.get("NY_CHANNEL_ID", "C0CV9A7PJ3H")
+NY_STATE_FILE = os.environ.get("NY_STATE_FILE", "ny_sent.json")
+NY_YEAR = 2027
+NY_MESSAGES = [
+    "Happy New Year! Wishing you a calm, bug-free 2027 and lots of shipped projects.",
+    "Happy New Year! May your servers stay up, your deploys stay green, and your ideas actually finish.",
+    "Happy New Year! Hope 2027 brings good people, clean builds, and zero 3 AM outages.",
+]
 
 try:
     auth_info = app.client.auth_test()
@@ -53,6 +66,74 @@ def _is_first_dm(client, dm_channel: str, target_user_id: str) -> bool:
         pass
 
     return True
+
+
+def _load_ny_sent() -> set[str]:
+    if os.path.exists(NY_STATE_FILE):
+        try:
+            with open(NY_STATE_FILE, "r", encoding="utf-8") as f:
+                return set(json.load(f))
+        except Exception:
+            pass
+    return set()
+
+
+def _save_ny_sent(sent: set[str]) -> None:
+    try:
+        with open(NY_STATE_FILE, "w", encoding="utf-8") as f:
+            json.dump(sorted(sent), f)
+    except Exception as err:
+        print(f"[NY] Failed to save state: {err}")
+
+
+def new_year_worker():
+    sent = _load_ny_sent()
+    print(f"[NY] Started watcher for channel {NY_CHANNEL_ID} (already sent: {len(sent)})")
+
+    while True:
+        try:
+            now_utc = datetime.now(timezone.utc)
+            members_resp = app.client.conversations_members(
+                channel=NY_CHANNEL_ID, limit=1000
+            )
+            members = members_resp.get("members", [])
+
+            for idx, uid in enumerate(members):
+                if uid in sent or (BOT_USER_ID and uid == BOT_USER_ID):
+                    continue
+
+                info = app.client.users_info(user=uid).get("user", {})
+                if info.get("is_bot") or info.get("deleted"):
+                    continue
+
+                tz_offset = info.get("tz_offset", 0)
+                local_now = now_utc + timedelta(seconds=tz_offset)
+
+                if (
+                    local_now.year == NY_YEAR
+                    and local_now.month == 1
+                    and local_now.day == 1
+                    and local_now.hour == 0
+                    and local_now.minute < 5
+                ):
+                    dm = app.client.conversations_open(users=uid)
+                    dm_channel = dm.get("channel", {}).get("id")
+                    if dm_channel:
+                        text = NY_MESSAGES[idx % len(NY_MESSAGES)]
+                        app.client.chat_postMessage(
+                            channel=dm_channel,
+                            text=text,
+                            username=ADMIN_NAME,
+                            icon_url=ADMIN_AVATAR_URL if ADMIN_AVATAR_URL else None,
+                        )
+                        sent.add(uid)
+                        _save_ny_sent(sent)
+                        print(f"[NY] Sent New Year DM to {uid} (tz_offset={tz_offset})")
+                        time.sleep(1.2)
+        except Exception as err:
+            print(f"[NY] Error: {err}")
+
+        time.sleep(30)
 
 
 @app.event("member_joined_channel")
@@ -346,6 +427,10 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
     threading.Thread(
         target=lambda: web_app.run(host="0.0.0.0", port=port),
+        daemon=True,
+    ).start()
+    threading.Thread(
+        target=new_year_worker,
         daemon=True,
     ).start()
     SocketModeHandler(app, os.environ["SLACK_APP_TOKEN"]).start()
